@@ -3,10 +3,9 @@
 ## Package Overview
 
 **Name:** `@rmdes/indiekit-endpoint-funkwhale`
-**Version:** 1.0.10
 **Purpose:** Funkwhale listening activity endpoint for Indiekit. Displays listening history, favorites, and statistics for your Funkwhale music server.
 
-This plugin syncs your Funkwhale listening data to MongoDB, aggregates statistics, and exposes both admin views and public JSON APIs for integration with static site generators like Eleventy.
+This plugin syncs your Funkwhale listening data to the database, aggregates statistics, and exposes both admin views and public JSON APIs for integration with static site generators like Eleventy.
 
 ## Architecture
 
@@ -17,9 +16,9 @@ This plugin syncs your Funkwhale listening data to MongoDB, aggregates statistic
 The main export is the `FunkwhaleEndpoint` class which:
 - Registers admin routes (dashboard, manual sync) at `mountPath` (default `/funkwhale`)
 - Registers public JSON API routes at `mountPath/api/*`
-- Creates a MongoDB collection called `listenings`
+- Creates a collection called `listenings`
 - Starts a background sync process that runs every 5 minutes (configurable)
-- Caches statistics in memory for fast public API access
+- Caches statistics in memory: counting them reads the whole history
 
 ### Data Flow
 
@@ -28,20 +27,19 @@ Background Sync (every 5 minutes)
     → FunkwhaleClient.getNewListenings(since: lastSyncDate)
         → Fetch from Funkwhale API v2
         → Transform to internal schema
-        → Upsert to MongoDB (deduplicated by funkwhaleId)
-        → Aggregate statistics (top artists, top albums, totals)
-        → Cache statistics in memory
+        → Save to the database, oldest first (deduplicated by funkwhaleId)
+        → Forget the cached statistics if anything was saved
 
 Admin Dashboard (protected route)
     → Fetch recent listenings/favorites from Funkwhale API (live)
-    → Fetch statistics from in-memory cache
+    → Count statistics, or reuse the cached ones
     → Render Nunjucks template with overview
 
 Public API (JSON, no auth)
     → /api/listenings - Recent listenings from Funkwhale API
     → /api/favorites - Favorites from Funkwhale API
-    → /api/stats - All statistics from memory cache
-    → /api/stats/trends - 30-day daily counts from MongoDB
+    → /api/stats - All statistics, counted or cached
+    → /api/stats/trends - 30-day daily counts from the database
     → /api/now-playing - Latest listening with status ("now-playing" if <60 min)
 
 Eleventy Integration
@@ -57,11 +55,11 @@ Eleventy Integration
 | `index.js` | Plugin class, route registration, sync initialization |
 | `lib/funkwhale-client.js` | Funkwhale API v2 client with in-memory cache |
 | `lib/sync.js` | Background sync process, stats cache management |
-| `lib/stats.js` | MongoDB aggregation queries for statistics |
+| `lib/stats.js` | Statistics, counted in JavaScript |
 | `lib/utils.js` | Formatting helpers (duration, relative time, cover URLs) |
 | `lib/controllers/dashboard.js` | Admin dashboard overview |
-| `lib/controllers/listenings.js` | Listenings list (admin + public API) |
-| `lib/controllers/favorites.js` | Favorites list (admin + public API) |
+| `lib/controllers/listenings.js` | Listenings (public API) |
+| `lib/controllers/favorites.js` | Favorites (public API) |
 | `lib/controllers/stats.js` | Statistics (public API) |
 | `lib/controllers/now-playing.js` | Now playing/recently played (public API) |
 
@@ -72,11 +70,11 @@ Eleventy Integration
 | `index.js` | Plugin entry point, route registration, sync start |
 | `lib/funkwhale-client.js` | HTTP client for Funkwhale API v2 with caching |
 | `lib/sync.js` | Background sync loop, incremental fetch, stats cache |
-| `lib/stats.js` | MongoDB aggregation pipelines for top artists/albums/trends |
+| `lib/stats.js` | Counts for top artists/albums/trends |
 | `lib/utils.js` | Formatting utilities (duration, dates, cover URLs, status) |
 | `lib/controllers/dashboard.js` | GET: admin overview, POST: manual sync trigger |
-| `lib/controllers/listenings.js` | GET: admin view, GET /api: JSON API |
-| `lib/controllers/favorites.js` | GET: admin view, GET /api: JSON API |
+| `lib/controllers/listenings.js` | GET /api: JSON API |
+| `lib/controllers/favorites.js` | GET /api: JSON API |
 | `lib/controllers/stats.js` | GET /api: all stats, GET /api/trends: 30-day chart |
 | `lib/controllers/now-playing.js` | GET /api: latest track with playing status |
 | `views/funkwhale.njk` | Admin dashboard template |
@@ -108,25 +106,22 @@ Eleventy Integration
 ## Configuration Options
 
 ```javascript
-import FunkwhaleEndpoint from "@rmdes/indiekit-endpoint-funkwhale";
-
 export default {
-  plugins: [
-    new FunkwhaleEndpoint({
-      mountPath: "/funkwhale",
-      instanceUrl: process.env.FUNKWHALE_INSTANCE,
-      username: process.env.FUNKWHALE_USERNAME,
-      token: process.env.FUNKWHALE_TOKEN,
-      cacheTtl: 900_000,      // 15 minutes
-      syncInterval: 300_000,  // 5 minutes
-      limits: {
-        listenings: 20,
-        favorites: 20,
-        topArtists: 10,
-        topAlbums: 10,
-      },
-    }),
-  ],
+  plugins: ["@rmdes/indiekit-endpoint-funkwhale"],
+  "@rmdes/indiekit-endpoint-funkwhale": {
+    mountPath: "/funkwhale",
+    instanceUrl: process.env.FUNKWHALE_INSTANCE,
+    username: process.env.FUNKWHALE_USERNAME,
+    token: process.env.FUNKWHALE_TOKEN,
+    cacheTtl: 900_000,      // 15 minutes
+    syncInterval: 300_000,  // 5 minutes
+    limits: {
+      listenings: 20,
+      favorites: 20,
+      topArtists: 10,
+      topAlbums: 10,
+    },
+  },
 };
 ```
 
@@ -159,11 +154,13 @@ export default {
 | `limits.topArtists` | number | 10 | Top artists to show in stats |
 | `limits.topAlbums` | number | 10 | Top albums to show in stats |
 
-## MongoDB Schema
+## Database
+
+Use only [Indiekit's Collection API](https://getindiekit.com/api/add-collection), so that the plug-in works on MongoDB and SQLite: no `aggregate`, no `updateOne` with `upsert`, no `Date` or `undefined` in documents. Never look for a database in `init()`: Indiekit opens it after plugins initialise.
 
 ### `listenings` Collection
 
-The plugin creates a MongoDB collection with this schema:
+Schema:
 
 ```javascript
 {
@@ -172,21 +169,19 @@ The plugin creates a MongoDB collection with this schema:
   trackTitle: "Song Title",
   trackFid: "https://...",      // Federation ID (track URL)
   artistName: "Artist Name",
-  artistId: 111,                // Artist ID (indexed for aggregation)
+  artistId: 111,                // Artist ID
   albumTitle: "Album Title",
-  albumId: 222,                 // Album ID (indexed for aggregation)
+  albumId: 222,                 // Album ID
   coverUrl: "https://...",      // Cover image URL (200x200)
   duration: 180,                // Duration in seconds
-  listenedAt: "2025-02-13T14:30:00.000Z", // ISO string, when listened (indexed, DESC)
+  listenedAt: "2025-02-13T14:30:00.000Z", // ISO string, when listened (indexed)
   syncedAt: "2025-02-13T14:31:00.000Z",   // ISO string, when synced to DB
 }
 ```
 
 **Indexes:**
 - `funkwhaleId` (unique) - For upsert deduplication
-- `listenedAt` (descending) - For time-based queries
-- `artistId` - For top artists aggregation
-- `albumId` - For top albums aggregation
+- `listenedAt` (ascending: SQLite has no other) - For time-based queries
 
 ## Inter-Plugin Relationships
 
@@ -194,10 +189,9 @@ The plugin creates a MongoDB collection with this schema:
 
 - `application.funkwhaleConfig` - Plugin configuration
 - `application.funkwhaleEndpoint` - Mount path
-- `application.getFunkwhaleDb` - Getter for MongoDB database instance
 - Adds to `navigationItems` - Admin sidebar link (requires database)
 - Adds to `shortcutItems` - Dashboard shortcut widget (requires database)
-- Registers `listenings` collection in Indiekit's MongoDB
+- Registers `listenings` collection 
 
 ### Dependencies
 
@@ -246,12 +240,7 @@ The `listenedAt` field is used to determine the cutoff date.
 
 ### 4. Statistics Cache
 
-Statistics are cached in memory (not MongoDB) with a 5-minute TTL. This cache is:
-- Refreshed after every successful sync
-- Used by the public `/api/stats` endpoint
-- Refreshed on-demand if empty when the admin dashboard loads
-
-**Why in-memory?** The aggregation queries are expensive. Caching avoids hitting MongoDB for every public API request.
+Counting statistics reads the whole listening history, so `getStats()` in `lib/sync.js` keeps them in memory. They are counted again when a sync has saved something, or after an hour, because "week" and "month" move on. The dashboard and `/api/stats` share them.
 
 ### 5. Cover Image URLs
 
@@ -264,19 +253,12 @@ Prefers 200x200 square crops for consistent display. Falls back to `original` if
 
 ### 6. API Client Cache
 
-The `FunkwhaleClient` class has its own in-memory cache (default 15 min TTL). This is separate from:
-- Stats cache (in `sync.js`)
-- Eleventy's `@11ty/eleventy-fetch` cache (frontend)
-
-**Why three caches?**
-- Client cache: Avoid redundant HTTP requests to Funkwhale within a short time
-- Stats cache: Avoid expensive MongoDB aggregations
-- Eleventy cache: Avoid hitting Indiekit API on every Eleventy build
+Every request makes its own `FunkwhaleClient`, so the cache is shared at module level. Listenings are kept for a minute at most, favorites for `cacheTtl`. The sync uses `cacheTtl: 0`, which neither reads nor fills the cache.
 
 ### 7. Date Handling
 
 **IMPORTANT:** This plugin follows Indiekit's date convention:
-- Dates are stored as ISO 8601 strings in MongoDB (`listenedAt: "2025-02-13T14:30:00.000Z"`)
+- Dates are stored as ISO 8601 strings in the database (`listenedAt: "2025-02-13T14:30:00.000Z"`)
 - Dates are passed to templates as ISO strings, NOT `Date` objects
 - Templates use `| date("PPp")` filter for formatting
 
@@ -286,7 +268,7 @@ See CLAUDE.md "CRITICAL: Indiekit Date Handling Convention" for details.
 
 ### 8. Background Sync
 
-The sync starts automatically when Indiekit starts (if MongoDB is available):
+The sync starts with Indiekit, and looks for the database at each run:
 - Initial sync runs after 5 seconds
 - Recurring sync runs every `syncInterval` ms (default 5 minutes)
 - Can be triggered manually via POST `/funkwhale/sync`
@@ -323,44 +305,17 @@ curl -X POST https://your-indiekit.example.com/funkwhale/sync \
   -H "Content-Type: application/json"
 ```
 
-## Eleventy Integration Example
+## Showing the data
 
-```javascript
-// _data/funkwhale.js
-import EleventyFetch from "@11ty/eleventy-fetch";
-
-export default async function() {
-  const baseUrl = process.env.SITE_URL || "https://example.com";
-
-  try {
-    const [nowPlaying, listenings, stats] = await Promise.all([
-      EleventyFetch(`${baseUrl}/funkwhale/api/now-playing`, {
-        duration: "15m",
-        type: "json",
-      }),
-      EleventyFetch(`${baseUrl}/funkwhale/api/listenings?limit=10`, {
-        duration: "15m",
-        type: "json",
-      }),
-      EleventyFetch(`${baseUrl}/funkwhale/api/stats`, {
-        duration: "15m",
-        type: "json",
-      }),
-    ]);
-
-    return { nowPlaying, listenings, stats };
-  } catch (error) {
-    console.error("Funkwhale data fetch error:", error);
-    return { nowPlaying: null, listenings: [], stats: null };
-  }
-}
-```
+See the README for Eleventy, Hugo and Jekyll.
 
 ## Testing
 
-No test suite included. Test manually by:
+Run `npm test`. `tests/support/database.js` is an in-memory Collection API that throws on anything outside it.
 
-1. Starting Indiekit with MongoDB and this plugin
+To test by hand:
+
+1. Starting Indiekit with a database and this plugin
 2. Verifying the sync runs and populates the `listenings` collection
 3. Accessing the admin dashboard at `/funkwhale/`
 4. Fetching the public API endpoints with `curl`:
@@ -379,12 +334,12 @@ curl https://your-indiekit.example.com/funkwhale/api/listenings?page=1&limit=5
 ## Requirements
 
 - **Indiekit** >= 1.0.0-beta.25
-- **MongoDB** (for statistics aggregation and sync)
+- **A database**, any adapter (for statistics and sync)
 - **Funkwhale instance** with API v2 support
 
-Without MongoDB, the plugin will not work (sync will not start, stats will not be available).
+Without a database, nothing syncs and `/api/stats` answers 503; the other addresses still work.
 
-## Statistics Aggregation Details
+## Statistics Details
 
 ### Summary Statistics
 
@@ -419,15 +374,6 @@ Daily counts for the last 30 days:
 - Total duration
 
 Used for charting listening activity over time.
-
-## Startup Gate
-
-This plugin uses `@rmdes/indiekit-startup-gate` to defer background tasks until the host signals readiness (after Eleventy build completes). This prevents resource contention during the build.
-
-**Deferred:** `startSync()` — periodic Funkwhale listening history sync
-**Immediate:** Routes, indexes, collection registration
-
-See workspace CLAUDE.md for the full startup-gate pattern. Any new background tasks added to this plugin MUST be wrapped in `waitForReady()`.
 
 ## Public API Response Formats
 

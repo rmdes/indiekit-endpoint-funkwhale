@@ -4,6 +4,8 @@
   {% if error %}
     {{ prose({ text: error.message }) }}
   {% else %}
+    <p>This data is public: <code>GET {{ mountPath }}/api/listenings</code>, <code>/now-playing</code>, <code>/favorites</code>, <code>/stats</code></p>
+
     {# Now Playing / Recently Played #}
     {% if nowPlaying %}
     {% call section({ title: nowPlaying.status == "now-playing" and __("funkwhale.nowPlaying") or __("funkwhale.recentlyPlayed") }) %}
@@ -113,6 +115,7 @@
     {% endcall %}
 
     {# Link to public page #}
+    {% if publicUrl %}
     <div class="funkwhale-public-link">
       <p>{{ __("funkwhale.widget.description") }}</p>
       {{ button({
@@ -121,5 +124,6 @@
         target: "_blank"
       }) }}
     </div>
+    {% endif %}
   {% endif %}
 {% endblock %}
