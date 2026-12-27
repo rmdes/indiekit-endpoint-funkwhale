@@ -1,140 +1,159 @@
 # @rmdes/indiekit-endpoint-funkwhale
 
-[![npm version](https://img.shields.io/npm/v/@rmdes/indiekit-endpoint-funkwhale.svg)](https://www.npmjs.com/package/@rmdes/indiekit-endpoint-funkwhale)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[Funkwhale](https://www.funkwhale.audio) listening activity endpoint for Indiekit. Collect what you listen to, your favorite tracks and statistics, and publish them as data.
 
-Funkwhale listening activity endpoint for [Indiekit](https://getindiekit.com/).
+The plug-in collects and publishes. It does not add a page to your website: your theme does that, whatever it is built with. See [Show it on your website](#show-it-on-your-website).
 
-Display your Funkwhale listening history, favorite tracks, and listening statistics on your IndieWeb site.
+The data is public: anyone who knows the address can read it.
 
 ## Installation
-
-Install from npm:
 
 ```bash
 npm install @rmdes/indiekit-endpoint-funkwhale
 ```
-
-## Features
-
-- **Admin Dashboard** - Overview of your listening activity in Indiekit's admin UI
-- **Now Playing Widget** - Shows currently playing or recently played tracks
-- **Listening History** - Browse your listening history with album art
-- **Favorites** - Display your favorite tracks
-- **Statistics** - View listening stats (plays, unique tracks, unique artists)
-- **Background Sync** - Automatically syncs listening data to MongoDB
-- **Public JSON API** - For integration with static site generators like Eleventy
 
 ## Configuration
 
 Add to your `indiekit.config.js`:
 
 ```javascript
-import FunkwhaleEndpoint from "@rmdes/indiekit-endpoint-funkwhale";
-
 export default {
-  plugins: [
-    new FunkwhaleEndpoint({
-      mountPath: "/funkwhale",
-      instanceUrl: process.env.FUNKWHALE_INSTANCE,
-      username: process.env.FUNKWHALE_USERNAME,
-      token: process.env.FUNKWHALE_TOKEN,
-      cacheTtl: 900_000,      // 15 minutes
-      syncInterval: 300_000,  // 5 minutes
-      limits: {
-        listenings: 20,
-        favorites: 20,
-        topArtists: 10,
-        topAlbums: 10
-      }
-    }),
-  ],
+  plugins: ["@rmdes/indiekit-endpoint-funkwhale"],
+  "@rmdes/indiekit-endpoint-funkwhale": {
+    instanceUrl: "https://funkwhale.example",
+    username: "your-username",
+  },
 };
 ```
 
-## Environment Variables
+| Option | Type | Description |
+| :--- | :--- | :--- |
+| `instanceUrl` | `string` | Address of your Funkwhale server. **Required**, defaults to the `FUNKWHALE_INSTANCE` environment variable. |
+| `token` | `string` | Access token. **Required**, defaults to the `FUNKWHALE_TOKEN` environment variable. Keep it there, not in the configuration file. |
+| `username` | `string` | Your username on that server. **Required**, defaults to the `FUNKWHALE_USERNAME` environment variable. Without it, favorites are those of everyone on the server. |
+| `mountPath` | `string` | Path to the plug-in. _Optional_, defaults to `/funkwhale`. |
+| `limits` | `object` | How many items to return: `listenings` (20), `favorites` (20), `topArtists` (10) and `topAlbums` (10). _Optional_. |
+| `syncInterval` | `number` | How often to save new listenings, in milliseconds. _Optional_, defaults to `300000` (5 minutes). |
+| `cacheTtl` | `number` | How long to keep Funkwhale's list of favorites, in milliseconds. _Optional_, defaults to `900000` (15 minutes). Listenings are kept for a minute at most. |
 
-| Variable | Required | Description |
-|----------|----------|-------------|
-| `FUNKWHALE_INSTANCE` | Yes | Your Funkwhale instance URL (e.g., `https://funkwhale.example.com`) |
-| `FUNKWHALE_TOKEN` | Yes | API access token (Bearer token) |
-| `FUNKWHALE_USERNAME` | Yes | Your username on the Funkwhale instance |
-
-### Getting an API Token
-
-1. Log in to your Funkwhale instance
-2. Go to Settings > Applications
-3. Create a new application with read permissions
-4. Copy the access token
-
-## Routes
-
-### Admin Routes (require authentication)
-
-| Route | Description |
-|-------|-------------|
-| `GET /funkwhale/` | Dashboard overview with stats, recent plays, favorites |
-| `POST /funkwhale/sync` | Trigger manual sync |
-
-### Public API Routes (JSON)
-
-These endpoints are publicly accessible and can be used by static site generators like Eleventy to display listening activity on your site.
-
-| Route | Description |
-|-------|-------------|
-| `GET /funkwhale/api/now-playing` | Current/recent track |
-| `GET /funkwhale/api/listenings` | Recent listenings |
-| `GET /funkwhale/api/favorites` | Favorites list |
-| `GET /funkwhale/api/stats` | All statistics (summary, top artists, top albums) |
-| `GET /funkwhale/api/stats/trends` | Trend data for charts (30 days) |
-
-### Example: Eleventy Integration
-
-Fetch data from the public API in your Eleventy `_data` file:
-
-```javascript
-// _data/funkwhale.js
-import EleventyFetch from "@11ty/eleventy-fetch";
-
-export default async function() {
-  const baseUrl = process.env.SITE_URL || "https://example.com";
-
-  const [nowPlaying, listenings, stats] = await Promise.all([
-    EleventyFetch(`${baseUrl}/funkwhale/api/now-playing`, { duration: "15m", type: "json" }),
-    EleventyFetch(`${baseUrl}/funkwhale/api/listenings`, { duration: "15m", type: "json" }),
-    EleventyFetch(`${baseUrl}/funkwhale/api/stats`, { duration: "15m", type: "json" }),
-  ]);
-
-  return { nowPlaying, listenings, stats };
-}
-```
-
-## Options
-
-| Option | Default | Description |
-|--------|---------|-------------|
-| `mountPath` | `/funkwhale` | URL path for the endpoint |
-| `instanceUrl` | - | Funkwhale instance URL |
-| `token` | - | API access token |
-| `username` | - | User to track |
-| `cacheTtl` | `900000` | Cache TTL in ms (15 min) |
-| `syncInterval` | `300000` | Background sync interval in ms (5 min) |
-| `limits.listenings` | `20` | Listenings per page |
-| `limits.favorites` | `20` | Favorites per page |
-| `limits.topArtists` | `10` | Top artists to show |
-| `limits.topAlbums` | `10` | Top albums to show |
-
-## Now Playing Logic
-
-- **Now Playing**: Track listened to within the last 60 minutes
-- **Recently Played**: Track listened to within the last 24 hours
-- **Last Played**: Older tracks show timestamp only
+To get a token, sign in to Funkwhale, go to **Settings**, then **Applications**, and create an application with read permissions.
 
 ## Requirements
 
-- Indiekit >= 1.0.0-beta.25
-- MongoDB (for statistics aggregation and sync)
-- Funkwhale instance with API v2
+- **Indiekit:** `>=1.0.0-beta.25`
+- **Database:** for statistics, any [database adapter](https://getindiekit.com/api/add-collection) Indiekit offers
+- **Node.js:** `>=22.1`
+- **Funkwhale:** a server with version 2 of the API
+
+## Data
+
+| Address | Contents |
+| :--- | :--- |
+| `/funkwhale/api/listenings?page=1&limit=20` | `listenings`: what you listened to, latest first |
+| `/funkwhale/api/now-playing` | The latest listening. `status` is `now-playing` for an hour, then `recently-played` for a day |
+| `/funkwhale/api/favorites?page=1&limit=20` | `favorites`: your favorite tracks |
+| `/funkwhale/api/stats` | `summary`, `topArtists` and `topAlbums`, each for `all`, `month` and `week`, and `trends`: plays per day over 30 days |
+| `/funkwhale/api/stats/trends?days=30` | `trends`: plays per day, for up to 90 days |
+
+When Funkwhale refuses a request, or there is no database to count from, the answer is an error status, so that a site build stops instead of publishing an empty page.
+
+## Show it on your website
+
+Read the data when your site builds, and rebuild it on a schedule: listening to a track does not trigger a build the way publishing a post does. Replace `https://indiekit.example` with the address of your Indiekit server.
+
+The examples put the page at `/listening/`. If Indiekit and your website share one domain, `/funkwhale` belongs to the plug-in. They show your latest listenings; the other data works the same way.
+
+### Eleventy
+
+`_data/listening.js`:
+
+```js
+export default async function () {
+  const response = await fetch("https://indiekit.example/funkwhale/api/listenings");
+  if (!response.ok) throw new Error(`Funkwhale: ${response.status}`);
+  return response.json();
+}
+```
+
+`listening.njk`, in your content directory:
+
+```njk
+---
+title: Listening
+permalink: /listening/
+---
+<ul>
+{% for item in listening.listenings %}
+  <li>
+    <a href="{{ item.trackUrl }}">{{ item.track }}</a>
+    {{ item.artist }}
+  </li>
+{% endfor %}
+</ul>
+```
+
+### Hugo
+
+`content/listening.md`:
+
+```md
+---
+title: Listening
+layout: listening
+---
+```
+
+`layouts/_default/listening.html`:
+
+```go-html-template
+{{ define "main" }}
+{{ $url := "https://indiekit.example/funkwhale/api/listenings" }}
+{{ with try (resources.GetRemote $url) }}
+  {{ with .Err }}
+    {{ errorf "Funkwhale: %s" . }}
+  {{ else with .Value }}
+    {{ $data := . | transform.Unmarshal (dict "format" "json") }}
+    <ul>
+    {{ range $data.listenings }}
+      <li>
+        <a href="{{ .trackUrl }}">{{ .track }}</a>
+        {{ .artist }}
+      </li>
+    {{ end }}
+    </ul>
+  {{ else }}
+    {{ errorf "Funkwhale: nothing at %s" $url }}
+  {{ end }}
+{{ end }}
+{{ end }}
+```
+
+Hugo keeps what it downloads: build with `--ignoreCache`, or set `maxAge` for `getresource` under [caches](https://gohugo.io/configuration/caches/).
+
+### Jekyll
+
+Jekyll cannot read an address itself. Download the file before each build:
+
+```sh
+curl -fsS https://indiekit.example/funkwhale/api/listenings -o _data/listening.json
+```
+
+`listening.html`:
+
+```liquid
+---
+title: Listening
+permalink: /listening/
+---
+<ul>
+{% for item in site.data.listening.listenings %}
+  <li>
+    <a href="{{ item.trackUrl }}">{{ item.track | escape }}</a>
+    {{ item.artist | escape }}
+  </li>
+{% endfor %}
+</ul>
+```
 
 ## License
 

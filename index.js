@@ -8,7 +8,6 @@ import { favoritesController } from "./lib/controllers/favorites.js";
 import { statsController } from "./lib/controllers/stats.js";
 import { nowPlayingController } from "./lib/controllers/now-playing.js";
 import { startSync } from "./lib/sync.js";
-import { waitForReady } from "@rmdes/indiekit-startup-gate";
 import { FUNKWHALE_BLOCKS } from "./lib/blocks.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -18,8 +17,8 @@ const publicRouter = express.Router();
 
 const defaults = {
   mountPath: "/funkwhale",
-  instanceUrl: "",
-  username: "",
+  instanceUrl: process.env.FUNKWHALE_INSTANCE,
+  username: process.env.FUNKWHALE_USERNAME,
   token: process.env.FUNKWHALE_TOKEN,
   cacheTtl: 900_000, // 15 minutes in ms
   syncInterval: 300_000, // 5 minutes in ms
@@ -99,26 +98,20 @@ export default class FunkwhaleEndpoint {
   init(Indiekit) {
     Indiekit.addEndpoint(this);
 
-    // Add MongoDB collection for listenings sync
-    Indiekit.addCollection("listenings");
+    Indiekit.addCollection("listenings", [
+      { key: { funkwhaleId: 1 }, unique: true },
+      { key: { listenedAt: 1 } },
+    ]);
 
     // Store Funkwhale config in application for controller access
-    Indiekit.config.application.funkwhaleConfig = this.options;
-    Indiekit.config.application.funkwhaleEndpoint = this.mountPath;
+    const { application } = Indiekit.config;
+    application.funkwhaleConfig = this.options;
+    application.funkwhaleEndpoint = this.mountPath;
 
-    // Store database getter for controller access
-    Indiekit.config.application.getFunkwhaleDb = () => Indiekit.database;
-
-    // Start background sync if database is available
-    if (Indiekit.config.application.mongodbUrl) {
-      this._stopGate = waitForReady(
-        () => startSync(Indiekit, this.options),
-        { label: "Funkwhale" },
-      );
-    }
+    this._stopSync = startSync(application, this.options);
   }
 
   destroy() {
-    this._stopGate?.();
+    this._stopSync?.();
   }
 }
