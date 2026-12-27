@@ -2,7 +2,7 @@
 
 {% block funkwhale %}
   {% if error %}
-    {{ prose({ text: error.message }) }}
+    {# Shown by Indiekit’s layout #}
   {% else %}
     <p>This data is public: <code>GET {{ mountPath }}/api/listenings</code>, <code>/now-playing</code>, <code>/favorites</code>, <code>/stats</code></p>
 
